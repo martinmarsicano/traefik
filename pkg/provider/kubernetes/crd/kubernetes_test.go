@@ -2697,6 +2697,7 @@ func TestLoadIngressRoutes(t *testing.T) {
 										Weight: func(i int) *int { return &i }(1),
 									},
 								},
+								HealthCheck: &dynamic.HealthCheck{},
 							},
 						},
 						"default-external-svc-443": {
