@@ -284,6 +284,7 @@ func (c configBuilder) buildTraefikService(ctx context.Context, tService *traefi
 // It adds it to the given conf map.
 func (c configBuilder) buildServicesLB(ctx context.Context, namespace string, tService traefikv1alpha1.TraefikServiceSpec, id string, conf map[string]*dynamic.Service) error {
 	var wrrServices []dynamic.WRRService
+	var hasHealthCheck bool
 
 	for _, service := range tService.Weighted.Services {
 		fullName, k8sService, err := c.nameAndService(ctx, namespace, service.LoadBalancerSpec)
@@ -293,6 +294,11 @@ func (c configBuilder) buildServicesLB(ctx context.Context, namespace string, tS
 
 		if k8sService != nil {
 			conf[fullName] = k8sService
+		}
+
+		// Check if this service has a health check configuration.
+		if service.HealthCheck != nil {
+			hasHealthCheck = true
 		}
 
 		weight := service.Weight
@@ -325,11 +331,20 @@ func (c configBuilder) buildServicesLB(ctx context.Context, namespace string, tS
 		}
 	}
 
+	wrr := &dynamic.WeightedRoundRobin{
+		Services: wrrServices,
+		Sticky:   sticky,
+	}
+
+	// If any of the child services have health checks, enable parent-level health check.
+	// This allows the weighted service to be aware of child service health status
+	// and properly exclude unhealthy services from load balancing.
+	if hasHealthCheck {
+		wrr.HealthCheck = &dynamic.HealthCheck{}
+	}
+
 	conf[id] = &dynamic.Service{
-		Weighted: &dynamic.WeightedRoundRobin{
-			Services: wrrServices,
-			Sticky:   sticky,
-		},
+		Weighted: wrr,
 	}
 	return nil
 }
@@ -346,6 +361,12 @@ func (c configBuilder) buildMirroring(ctx context.Context, tService *traefikv1al
 		conf[fullNameMain] = k8sService
 	}
 
+	var hasHealthCheck bool
+	// Check if main service has health check.
+	if tService.Spec.Mirroring.HealthCheck != nil {
+		hasHealthCheck = true
+	}
+
 	var mirrorServices []dynamic.MirrorService
 	for _, mirror := range tService.Spec.Mirroring.Mirrors {
 		mirroredName, k8sService, err := c.nameAndService(ctx, tService.Namespace, mirror.LoadBalancerSpec)
@@ -357,19 +378,32 @@ func (c configBuilder) buildMirroring(ctx context.Context, tService *traefikv1al
 			conf[mirroredName] = k8sService
 		}
 
+		// Check if mirror service has health check.
+		if mirror.HealthCheck != nil {
+			hasHealthCheck = true
+		}
+
 		mirrorServices = append(mirrorServices, dynamic.MirrorService{
 			Name:    mirroredName,
 			Percent: mirror.Percent,
 		})
 	}
 
+	mirroring := &dynamic.Mirroring{
+		Service:     fullNameMain,
+		Mirrors:     mirrorServices,
+		MirrorBody:  tService.Spec.Mirroring.MirrorBody,
+		MaxBodySize: tService.Spec.Mirroring.MaxBodySize,
+	}
+
+	// If any of the services (main or mirrors) have health checks, enable parent-level health check.
+	// This allows the mirroring service to be aware of child service health status.
+	if hasHealthCheck {
+		mirroring.HealthCheck = &dynamic.HealthCheck{}
+	}
+
 	conf[id] = &dynamic.Service{
-		Mirroring: &dynamic.Mirroring{
-			Service:     fullNameMain,
-			Mirrors:     mirrorServices,
-			MirrorBody:  tService.Spec.Mirroring.MirrorBody,
-			MaxBodySize: tService.Spec.Mirroring.MaxBodySize,
-		},
+		Mirroring: mirroring,
 	}
 
 	return nil
