@@ -293,7 +293,7 @@ func (c configBuilder) buildServicesLB(ctx context.Context, namespace string, tS
 		}
 
 		if k8sService != nil {
-			conf[fullName] = k8sService
+			conf[id+"-"+fullName] = k8sService
 		}
 
 		// Check if this service has a health check configuration.
@@ -307,7 +307,7 @@ func (c configBuilder) buildServicesLB(ctx context.Context, namespace string, tS
 		}
 
 		wrrServices = append(wrrServices, dynamic.WRRService{
-			Name:   fullName,
+			Name:   id + "-" + fullName,
 			Weight: weight,
 		})
 	}
